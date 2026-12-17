@@ -1,324 +1,269 @@
-// Behaviour for the portfolio. No dependencies, and nothing here is required to read the page:
-// with JavaScript off, every section is visible and complete.
+// Behaviour for the site. Nothing here is needed to read the page: without JavaScript every section is
+// visible and complete. Motion runs only when <html> has the "motion" class (set in <head> unless the
+// visitor asked their system for reduced motion).
 (() => {
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+  const root = document.documentElement;
+  const motion = root.classList.contains('motion');
+  const hasIO = 'IntersectionObserver' in window;
 
-  /* ------------------------------------------------ hero name: shrink long names to fit their column */
+  /* ------------------------------------------------ hero name: one span per letter, for the rise-in */
+  let d = 0;
+  document.querySelectorAll('[data-split]').forEach((line) => {
+    const text = line.textContent;
+    line.textContent = '';
+    for (const c of text) {
+      const s = document.createElement('span');
+      s.className = 'ch';
+      s.textContent = c;
+      s.style.setProperty('--d', d++);
+      s.setAttribute('aria-hidden', 'true');
+      line.appendChild(s);
+    }
+  });
 
+  /* ------------------------------------------------ hero name: shrink to fit its column, so no letter is cut off */
   const heroName = document.querySelector('.hero__name');
-
-  function fitName() {
+  const fitName = () => {
     if (!heroName) return;
     heroName.style.fontSize = '';
-    heroName.classList.add('is-measuring');
-    const available = heroName.querySelector('.hero__line').clientWidth;
-    const widest = Math.max(
-      ...[...heroName.querySelectorAll('.hero__line-inner')].map((line) => line.getBoundingClientRect().width)
-    );
-    heroName.classList.remove('is-measuring');
-    if (widest > available) {
-      const size = parseFloat(getComputedStyle(heroName).fontSize);
-      heroName.style.fontSize = `${Math.floor((size * available * 0.98) / widest)}px`;
-    }
+    const lines = [...heroName.querySelectorAll('.hero__line')];
+    const over = Math.max(...lines.map((l) => l.scrollWidth / Math.max(1, l.clientWidth)));
+    if (over > 1) heroName.style.fontSize = `${Math.floor((parseFloat(getComputedStyle(heroName).fontSize) / over) * 0.98)}px`;
+  };
+  fitName();
+  if (document.fonts) document.fonts.ready.then(fitName);
+  window.addEventListener('resize', fitName, { passive: true });
+
+  /* ------------------------------------------------ ticker: a second copy makes the loop seamless */
+  const ticker = document.querySelector('[data-ticker]');
+  if (ticker && motion) {
+    [...ticker.children].forEach((li) => {
+      const c = li.cloneNode(true);
+      c.setAttribute('aria-hidden', 'true');
+      ticker.appendChild(c);
+    });
   }
 
-  /* ------------------------------------------------ hero glow: pause while it's off screen */
-
-  const heroBg = document.querySelector('[data-hero-bg]');
-  if (heroBg && 'IntersectionObserver' in window) {
-    new IntersectionObserver(([entry]) => heroBg.toggleAttribute('data-paused', !entry.isIntersecting)).observe(heroBg);
+  /* ------------------------------------------------ sections glide in as they enter */
+  const reveals = [...document.querySelectorAll('[data-reveal]')];
+  reveals.forEach((el) => {
+    const sibs = [...el.parentElement.children].filter((c) => c.hasAttribute('data-reveal'));
+    el.style.setProperty('--rd', `${Math.min(sibs.indexOf(el), 4) * 90}ms`);
+  });
+  if (motion && hasIO) {
+    const rio = new IntersectionObserver((entries, obs) => {
+      entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('is-visible'); obs.unobserve(e.target); } });
+    }, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
+    reveals.forEach((el) => rio.observe(el));
+  } else {
+    reveals.forEach((el) => el.classList.add('is-visible'));
   }
 
-  /* ------------------------------------------------ header + section nav */
+  root.classList.add('live');
 
-  const header = document.querySelector('[data-header]');
-  const links = [...document.querySelectorAll('[data-nav-link]')];
-  const activeCopy = document.querySelector('[data-nav-active]');
-  let activeId = null;
+  /* ------------------------------------------------ header border once the page moves */
+  const bar = document.querySelector('[data-bar]');
 
-  function placePill() {
-    const link = links.find((l) => l.hash === `#${activeId}`);
-    links.forEach((l) => (l === link ? l.setAttribute('aria-current', 'location') : l.removeAttribute('aria-current')));
-    if (!activeCopy) return;
-    if (!link || activeCopy.offsetParent === null) {
-      activeCopy.removeAttribute('data-visible');
-      return;
-    }
-
-    const left = link.offsetLeft;
-    const top = link.offsetTop;
-    const right = activeCopy.clientWidth - (left + link.offsetWidth);
-    const bottom = activeCopy.clientHeight - (top + link.offsetHeight);
-    // Appearing from nothing: place the pill first, then fade it in, so it doesn't slide in from the left edge.
-    const instant = !activeCopy.hasAttribute('data-visible') || reduceMotion.matches;
-
-    if (instant) activeCopy.setAttribute('data-instant', '');
-    activeCopy.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px round 999px)`;
-    activeCopy.setAttribute('data-visible', '');
-    if (instant) {
-      void getComputedStyle(activeCopy).clipPath;
-      activeCopy.removeAttribute('data-instant');
-    }
-  }
-
-  if ('IntersectionObserver' in window) {
-    const spy = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
-          const id = entry.target.id === 'top' ? null : entry.target.id;
-          if (id !== activeId) {
-            activeId = id;
-            placePill();
-          }
-        });
-      },
-      { rootMargin: '-40% 0px -55% 0px' }
-    );
-    document.querySelectorAll('#top, main > section[id]').forEach((s) => spy.observe(s));
+  /* ------------------------------------------------ section nav: mark the section being read */
+  const links = [...document.querySelectorAll('[data-nav] a')];
+  const sections = links.map((a) => document.querySelector(a.hash)).filter(Boolean);
+  if (hasIO) {
+    const seen = new Map();
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => seen.set(e.target.id, e.isIntersecting));
+      const current = sections.find((s) => seen.get(s.id));
+      links.forEach((a) => (current && a.hash === `#${current.id}` ? a.setAttribute('aria-current', 'location') : a.removeAttribute('aria-current')));
+    }, { rootMargin: '-45% 0px -50% 0px' });
+    sections.forEach((s) => io.observe(s));
   }
 
   /* ------------------------------------------------ mobile menu */
-
   const menuButton = document.querySelector('[data-menu-button]');
   const menu = document.querySelector('[data-menu]');
-  let closeTimer;
+  const setMenu = (open) => {
+    menuButton.setAttribute('aria-expanded', String(open));
+    menuButton.textContent = open ? 'Close' : 'Menu';
+    menu.hidden = !open;
+  };
+  menuButton.addEventListener('click', () => setMenu(menu.hidden));
+  menu.addEventListener('click', (e) => { if (e.target.closest('a')) setMenu(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { setMenu(false); menuButton.focus(); } });
 
-  function openMenu() {
-    clearTimeout(closeTimer);
-    menu.hidden = false;
-    menu.dataset.state = 'closed';
-    void menu.offsetWidth;
-    menu.dataset.state = 'open';
-    menuButton.setAttribute('aria-expanded', 'true');
-    document.addEventListener('pointerdown', onOutside);
-    document.addEventListener('keydown', onKey);
+  /* ------------------------------------------------ key figures: count up once, when first seen */
+  const fmt = (n, el) => {
+    const dec = Number(el.dataset.decimals || 0);
+    const body = n.toLocaleString('en-GB', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    return (el.dataset.prefix || '') + body + (el.dataset.suffix || '');
+  };
+  const count = (el) => {
+    const end = Number(el.dataset.count);
+    const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / 1400);
+      el.textContent = fmt(end * (1 - Math.pow(1 - k, 4)), el);
+      if (k < 1) requestAnimationFrame(step); else el.textContent = fmt(end, el);
+    };
+    requestAnimationFrame(step);
+  };
+  if (motion && hasIO) {
+    const fio = new IntersectionObserver((entries, obs) => {
+      entries.forEach((e) => { if (e.isIntersecting) { count(e.target); obs.unobserve(e.target); } });
+    }, { threshold: 0.6 });
+    document.querySelectorAll('[data-count]').forEach((el) => fio.observe(el));
   }
 
-  function closeMenu({ restoreFocus = false } = {}) {
-    menu.dataset.state = 'closed';
-    menuButton.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', onOutside);
-    document.removeEventListener('keydown', onKey);
-    closeTimer = setTimeout(() => {
-      if (menu.dataset.state === 'closed') menu.hidden = true;
-    }, 160);
-    if (restoreFocus) menuButton.focus();
+  /* ------------------------------------------------ grade bars: fill once, when first seen */
+  document.querySelectorAll('.grade__bar').forEach((b, i) => b.style.setProperty('--i', i));
+  const grades = document.querySelector('[data-grades]');
+  if (grades && hasIO) {
+    new IntersectionObserver(([e], obs) => { if (e.isIntersecting) { grades.classList.add('is-in'); obs.disconnect(); } }, { threshold: 0.2 }).observe(grades);
+  } else if (grades) {
+    grades.classList.add('is-in');
   }
 
-  function onOutside(event) {
-    if (!menu.contains(event.target) && !menuButton.contains(event.target)) closeMenu();
-  }
-
-  function onKey(event) {
-    if (event.key === 'Escape') closeMenu({ restoreFocus: true });
-  }
-
-  if (menuButton && menu) {
-    menuButton.addEventListener('click', () => {
-      menuButton.getAttribute('aria-expanded') === 'true' ? closeMenu() : openMenu();
-    });
-    menu.addEventListener('click', (event) => {
-      if (event.target.closest('a')) closeMenu();
-    });
-  }
-
-  /* ------------------------------------------------ scroll reveals */
-  // Content starts visible. Just before an element scrolls into view, it plays a short rise from
-  // below. Elements already on screen at load are left alone, so nothing ever waits at opacity 0.
-
-  if (!reduceMotion.matches && 'IntersectionObserver' in window && Element.prototype.animate) {
-    const targets = [
-      ...document.querySelectorAll('[data-reveal]'),
-      ...[...document.querySelectorAll('[data-reveal-group]')].flatMap((group) => [...group.children]),
-    ];
-
-    const reveal = new IntersectionObserver(
-      (entries) => {
-        entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top || a.boundingClientRect.left - b.boundingClientRect.left)
-          .forEach((entry, index) => {
-            reveal.unobserve(entry.target);
-            entry.target.animate(
-              [
-                { opacity: 0, transform: 'translateY(24px)' },
-                { opacity: 1, transform: 'translateY(0)' },
-              ],
-              { duration: 800, delay: index * 70, easing: EASE_OUT, fill: 'backwards' }
-            );
-            // Grade bars draw out to their value, clipped so the rounded end keeps its shape.
-            const bar = entry.target.querySelector('.grade__fill');
-            if (bar) {
-              bar.animate(
-                [{ clipPath: 'inset(0 100% 0 0 round 999px)' }, { clipPath: 'inset(0 0 0 0 round 999px)' }],
-                { duration: 1100, delay: index * 70 + 150, easing: EASE_OUT, fill: 'backwards' }
-              );
-            }
-          });
-      },
-      { rootMargin: '0px 0px 6% 0px' }
-    );
-
-    targets.forEach((el) => {
-      if (el.getBoundingClientRect().top > window.innerHeight) reveal.observe(el);
-    });
-  }
-
-  /* ------------------------------------------------ experience timeline */
-
-  const timeline = document.querySelector('[data-timeline]');
-  const progress = document.querySelector('[data-timeline-progress]');
-  const roles = [...document.querySelectorAll('[data-role]')];
-  const cssDrivesLine = window.CSS && CSS.supports('animation-timeline: view()');
-
-  function updateTimeline() {
-    if (!timeline) return;
-    const middle = window.innerHeight / 2;
-
-    // Fallback for browsers without scroll-driven animations: same maths, set on the element directly.
-    if (!cssDrivesLine && !reduceMotion.matches) {
-      const box = timeline.getBoundingClientRect();
-      const amount = Math.min(1, Math.max(0, (middle - box.top) / box.height));
-      progress.style.transform = `scaleY(${amount})`;
-    }
-
-    roles.forEach((role) => {
-      const marker = role.querySelector('.role__marker');
-      role.toggleAttribute('data-passed', reduceMotion.matches || marker.getBoundingClientRect().top < middle);
-    });
-  }
-
-  function monthsBetween(from, to) {
-    const [fy, fm] = from.split('-').map(Number);
-    const [ty, tm] = to.split('-').map(Number);
-    return (ty - fy) * 12 + (tm - fm) + 1;
-  }
-
-  function formatDuration(months) {
-    const years = Math.floor(months / 12);
-    const rest = months % 12;
-    const parts = [];
-    if (years) parts.push(`${years} ${years === 1 ? 'yr' : 'yrs'}`);
-    if (rest) parts.push(`${rest} ${rest === 1 ? 'mo' : 'mos'}`);
-    return parts.join(' ') || '1 mo';
-  }
-
-  const now = new Date();
-  const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  document.querySelectorAll('[data-from]').forEach((el) => {
-    el.textContent = formatDuration(monthsBetween(el.dataset.from, el.dataset.to || thisMonth));
-  });
-
-  /* ------------------------------------------------ local time next to the portrait */
-
-  const clock = document.querySelector('[data-local-time]');
-  if (clock) {
-    try {
-      const format = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit', timeZone: clock.dataset.tz });
-      const tick = () => {
-        clock.textContent = `${format.format(new Date())} local time`;
-      };
-      tick();
-      clock.hidden = false;
-      setTimeout(() => {
-        tick();
-        setInterval(tick, 60_000);
-      }, 60_000 - (Date.now() % 60_000));
-    } catch {
-      // Unknown time zone: leave the clock hidden.
-    }
-  }
-
-  /* ------------------------------------------------ copy email */
-
-  const copyButton = document.querySelector('[data-copy]');
-  const copyStatus = document.querySelector('[data-copy-status]');
-  let copiedTimer;
-
-  function showCopied() {
-    copyButton.setAttribute('data-copied', '');
-    if (copyStatus) copyStatus.textContent = 'Email address copied';
-    clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
-      copyButton.removeAttribute('data-copied');
-      if (copyStatus) copyStatus.textContent = '';
-    }, 1800);
-  }
-
-  function selectAddress() {
-    const address = document.querySelector('.contact__address');
-    const range = document.createRange();
-    range.selectNodeContents(address);
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return selection;
-  }
-
-  if (copyButton) {
-    copyButton.addEventListener('click', () => {
-      const text = copyButton.dataset.copy;
-      const fallback = () => {
-        selectAddress();
-        let ok = false;
-        try {
-          ok = document.execCommand('copy');
-        } catch {
-          ok = false;
+  /* ------------------------------------------------ hero market line (decorative) */
+  const canvas = document.querySelector('[data-chart]');
+  const hero = document.querySelector('.hero');
+  let chartOn = true;
+  if (canvas && canvas.getContext) {
+    const ctx = canvas.getContext('2d');
+    let w = 0, h = 0, dpr = 1, offset = 0, last = 0, t0 = performance.now();
+    const ph = [Math.random() * 6, Math.random() * 6, Math.random() * 6];
+    const size = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = canvas.clientWidth; h = canvas.clientHeight;
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    };
+    // A smooth line that rises across the screen; x is screen position, xw the scrolling world position.
+    const value = (x, xw) => 0.18 + 0.42 * (x / w)
+      + 0.10 * Math.sin(xw * 0.0042 + ph[0]) + 0.05 * Math.sin(xw * 0.011 + ph[1]) + 0.025 * Math.sin(xw * 0.029 + ph[2]);
+    const draw = (reveal) => {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(141, 176, 255, 0.07)'; ctx.lineWidth = 1;
+      for (let i = 1; i <= 4; i++) { const gy = Math.round((h * i) / 5) + 0.5; ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+      const end = w * 0.9 * reveal;
+      if (end < 2) return;
+      const pts = [];
+      for (let x = 0; x <= end; x += 6) pts.push([x, h * (1 - value(x, x + offset) * 0.36)]);
+      const [ex, ey] = [end, h * (1 - value(end, end + offset) * 0.36)];
+      pts.push([ex, ey]);
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, 'rgba(242, 196, 107, 0.10)'); grad.addColorStop(1, 'rgba(242, 196, 107, 0)');
+      ctx.beginPath(); ctx.moveTo(pts[0][0], h);
+      pts.forEach(([x, y]) => ctx.lineTo(x, y));
+      ctx.lineTo(ex, h); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+      ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.strokeStyle = 'rgba(242, 196, 107, 0.85)'; ctx.lineWidth = 2; ctx.shadowColor = 'rgba(242, 196, 107, 0.6)'; ctx.shadowBlur = 12;
+      ctx.stroke(); ctx.shadowBlur = 0;
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 500);
+      ctx.beginPath(); ctx.arc(ex, ey, 9 + pulse * 6, 0, Math.PI * 2); ctx.fillStyle = `rgba(242, 196, 107, ${0.16 - pulse * 0.1})`; ctx.fill();
+      ctx.beginPath(); ctx.arc(ex, ey, 4, 0, Math.PI * 2); ctx.fillStyle = '#F2C46B'; ctx.fill();
+    };
+    size();
+    window.addEventListener('resize', () => { size(); if (!motion) draw(1); });
+    if (!motion) {
+      draw(1);
+    } else {
+      const frame = (t) => {
+        const dt = last ? Math.min(64, t - last) : 16; last = t;
+        if (chartOn && !document.hidden) {
+          offset += dt * 0.022;
+          const k = Math.min(1, (t - t0 - 400) / 2600);
+          draw(k <= 0 ? 0 : 1 - Math.pow(1 - k, 3));
         }
-        if (ok) showCopied();
-        // If copying is blocked, the address stays selected so it can be copied by hand.
+        requestAnimationFrame(frame);
       };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(showCopied, fallback);
-      } else {
-        fallback();
-      }
-    });
+      requestAnimationFrame(frame);
+    }
+  }
+  if (hasIO && hero) {
+    new IntersectionObserver(([e]) => { chartOn = e.isIntersecting; hero.classList.toggle('is-off', !e.isIntersecting); }).observe(hero);
+    const band = document.querySelector('.ticker');
+    if (band) new IntersectionObserver(([e]) => band.classList.toggle('is-off', !e.isIntersecting)).observe(band);
   }
 
-  /* ------------------------------------------------ footer year */
-
-  document.querySelectorAll('[data-year]').forEach((el) => {
-    el.textContent = String(now.getFullYear());
-  });
-
-  /* ------------------------------------------------ scroll + resize wiring */
+  /* ------------------------------------------------ experience and education ledgers: the rail fills as you read */
+  const ledgers = [...document.querySelectorAll('[data-ledger]')].map((el) => ({
+    el, fill: el.querySelector('[data-ledger-fill]'), entries: [...el.querySelectorAll('.entry')],
+  }));
+  const onScrollLedger = () => {
+    const reading = window.innerHeight * 0.6;              // the line people read at
+    ledgers.forEach(({ el, fill, entries }) => {
+      const r = el.getBoundingClientRect();
+      const p = Math.min(1, Math.max(0, (reading - r.top) / r.height));
+      if (fill) fill.style.setProperty('--p', p.toFixed(4));
+      entries.forEach((en) => en.classList.toggle('is-reached', en.getBoundingClientRect().top + 16 < reading));
+    });
+  };
+  if (!motion) ledgers.forEach(({ entries }) => entries.forEach((en) => en.classList.add('is-reached')));
 
   let ticking = false;
-  function onScroll() {
+  const onScroll = () => {
     if (ticking) return;
     ticking = true;
     requestAnimationFrame(() => {
-      header.toggleAttribute('data-scrolled', window.scrollY > 8);
-      updateTimeline();
+      bar.classList.toggle('is-scrolled', window.scrollY > 8);
+      if (motion) onScrollLedger();
       ticking = false;
     });
-  }
-
-  let resizeTimer;
-  function onResize() {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      fitName();
-      if (activeCopy) activeCopy.removeAttribute('data-visible');
-      placePill();
-      updateTimeline();
-    }, 120);
-  }
-
+  };
   window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', onResize);
-
-  fitName();
+  window.addEventListener('resize', onScroll, { passive: true });
   onScroll();
-  if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(() => {
-      fitName();
-      if (activeCopy) activeCopy.removeAttribute('data-visible');
-      placePill();
+
+  /* ------------------------------------------------ in-page links: a smooth, eased glide to the section */
+  const easeInOut = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+  let glide = 0;
+  const scrollToEl = (target, hash) => {
+    const headerH = bar ? bar.offsetHeight : 0;
+    const start = window.scrollY;
+    const end = hash === '#top' ? 0 : Math.max(0, target.getBoundingClientRect().top + start - headerH - 16);
+    const dist = end - start;
+    const done = () => {
+      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
+    };
+    if (!motion || Math.abs(dist) < 2) { window.scrollTo(0, end); done(); return; }
+    const dur = Math.min(1500, Math.max(650, Math.abs(dist) * 0.45));
+    const t0 = performance.now();
+    const id = ++glide;
+    const step = (t) => {
+      if (id !== glide) return;                         // a newer click took over
+      const k = Math.min(1, (t - t0) / dur);
+      window.scrollTo(0, start + dist * easeInOut(k));
+      if (k < 1) requestAnimationFrame(step); else done();
+    };
+    requestAnimationFrame(step);
+  };
+  const stopGlide = () => { glide++; };
+  window.addEventListener('wheel', stopGlide, { passive: true });
+  window.addEventListener('touchstart', stopGlide, { passive: true });
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#"]');
+    if (!a || a.hash.length < 2 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const target = a.hash === '#top' ? document.querySelector('#top') : document.querySelector(a.hash);
+    if (!target) return;
+    e.preventDefault();
+    history.pushState(null, '', a.hash);
+    scrollToEl(target, a.hash);
+  });
+
+  /* ------------------------------------------------ copy email */
+  const copy = document.querySelector('[data-copy]');
+  const status = document.querySelector('[data-copy-status]');
+  if (copy && navigator.clipboard) {
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(copy.dataset.copy);
+        copy.textContent = 'Copied';
+        status.textContent = 'Email address copied';
+        setTimeout(() => { copy.textContent = 'Copy address'; status.textContent = ''; }, 2000);
+      } catch {
+        copy.textContent = 'Select and copy it';
+      }
     });
+  } else if (copy) {
+    copy.hidden = true;
   }
 })();

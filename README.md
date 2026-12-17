@@ -1,13 +1,13 @@
 # Ibrahim El-Ayoubi · Personal site
 
-A one-page site for employers: hero with portrait, about, experience timeline, education with selected
-grades, skills and languages, and contact. Plain HTML, CSS and JavaScript with no build step and no
+A one-page site for employers: hero with portrait and a moving market line, a ticker band, key figures, about,
+experience and education timelines, selected grades, skills and languages, and contact. Plain HTML, CSS and JavaScript with no build step and no
 dependencies, so it loads fast, is fully readable even if JavaScript fails, and can be hosted anywhere for free.
 
 ```
 index.html                      all content lives here
 styles.css                      design tokens (colours, fonts, motion) at the top
-script.js                       nav, scroll effects, timeline, grade bars, copy button, local time
+script.js                       nav, smooth scrolling, market line, ticker, reveals, timelines, grade bars, copy button
 assets/portrait.jpg             photo (square works; it is cropped to 4:5)
 assets/Ibrahim_El-Ayoubi_CV.pdf the CV behind every "CV" button
 assets/favicon.svg              browser tab icon
@@ -22,8 +22,7 @@ Everything is in `index.html`:
   `data-from="YYYY-MM"` and, for a past role, `data-to="YYYY-MM"`; the duration is calculated for you.
 - **New grades:** copy a `<li class="grade">` and set both `--g:9.5` (bar length) and the number shown.
 - **New CV:** replace `assets/Ibrahim_El-Ayoubi_CV.pdf` with the same file name.
-- **Status line:** the "Open to opportunities" text sits at the top of the hero.
-- **Accent colour:** change `--accent` in `styles.css` (it has a light and a dark value).
+- **Colours and fonts:** the tokens at the top of `styles.css` (`--bg`, `--gold`, `--accent`, `--display`).
 
 ## Preview locally
 
